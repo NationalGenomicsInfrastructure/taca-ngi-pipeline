@@ -6,6 +6,7 @@ import re
 from datetime import date
 
 import yaml
+from ibm_cloud_sdk_core import ApiException
 from scilifelab_metadata_templates.genomics import validate_genomics_data
 from taca.utils.statusdb import (
     GenericFlowcellRunConnection,
@@ -94,9 +95,25 @@ class tsv_generator:
         self.file_pairs_delivered = {}
         self.tsv_data = []
         self.outdir = self._check_and_load_outdir(outdir)
+        self.instrument_map = self._get_inst_map()
         self._set_common_details()
         self._load_staged_files()
-        self.generate_and_validate_tsv_data()
+
+    def _get_inst_map(self):
+        """Get the instrument model mapping from the gs_configs db"""
+        try:
+            result = self.projdb_conn.connection.get_document(
+                db="gs_configs",
+                doc_id="metadata_instrument_mappings",
+            ).get_result()
+        except ApiException as e:
+            self.LOG.error(f"Failed to get instrument mapping: {e}")
+            return {}
+        if result and "instruments" in result:
+            return result["instruments"]
+        else:
+            self.LOG.error("Instrument mapping not found in the configuration.")
+            return {}
 
     def _check_and_load_project(self, project):
         """Get the project document from couchDB"""
@@ -166,16 +183,28 @@ class tsv_generator:
         self.common_details["library_strategy"] = proj_details.get(
             "library_strategy", ""
         )
-        self.common_details["instrument_model"] = proj_details.get(
-            "sequencing_platform", ""
+        self.common_details["instrument_model"] = self.instrument_map.get(
+            proj_details.get("sequencing_platform", ""), ""
         )
         self.common_details["library_construction_protocol"] = proj_details.get(
             "library_construction_method", ""
         )
-        self.common_details["library_construction_protocol"] = (
-            self.common_details["library_construction_protocol"]
-            + " - Please contact support@ngisweden.se"
-        )
+        if "by user" in self.common_details["library_construction_protocol"].lower():
+            self.common_details["library_selection"] = (
+                "Needs to be filled in by submitter"
+            )
+            self.common_details["library_source"] = "Needs to be filled in by submitter"
+            self.common_details["library_strategy"] = (
+                "Needs to be filled in by submitter"
+            )
+            self.common_details["library_construction_protocol"] = (
+                "Needs to be filled in by submitter"
+            )
+        else:
+            self.common_details["library_construction_protocol"] = (
+                self.common_details["library_construction_protocol"]
+                + " - Please contact support@ngisweden.se"
+            )
         seq_setup = proj_details.get("sequencing_setup", "")
         seq_setup_match = re.search(r"^(\d+)-(.+)-(.+)-(\d+)$", seq_setup)
         if seq_setup_match:
@@ -201,11 +230,13 @@ class tsv_generator:
                 self.common_details["library_layout"] = "UNKNOWN"
         else:
             self.LOG.error(
-                f"Was not able to fetch sequencing setup from couchdb for project {self.project_doc['project_id']}"
+                f"Was not able to determine library layout from sequencing setup for project {self.project_doc['project_id']}"
             )
             self.common_details["library_layout"] = "UNKNOWN"
+        if "ONT" in self.common_details["library_construction_protocol"]:
+            self.common_details["library_layout"] = "SINGLE"
         self.LOG.info(
-            f"Library layout set as {self.common_details['library_layout']} from sequencing setup {seq_setup}"
+            f"Library layout set as {self.common_details['library_layout']} from sequencing setup {seq_setup} or library construction protocol {self.common_details['library_construction_protocol']}"
         )
 
     def _load_staged_files(self):

@@ -1,6 +1,6 @@
 import unittest
 
-import taca_ngi_pipeline.utils.filesystem as filesystem
+from taca_ngi_pipeline.utils import filesystem
 
 
 class TestFilesystem(unittest.TestCase):

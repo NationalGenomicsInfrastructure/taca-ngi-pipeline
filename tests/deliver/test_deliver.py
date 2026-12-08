@@ -1,24 +1,25 @@
 """Unit tests for the deliver commands"""
 
+import builtins
 import json
-
-# noinspection PyPackageRequirements
-from unittest import mock
 import os
 import shutil
 import signal
-import taca_ngi_pipeline.utils.filesystem
 import tempfile
 import unittest
 
+# noinspection PyPackageRequirements
+from unittest import mock
+
 from ngi_pipeline.database import classes as db
-from taca_ngi_pipeline.deliver import deliver
-from taca_ngi_pipeline.utils import filesystem as fs
+from six.moves import range
 from taca.utils.filesystem import create_folder
 from taca.utils.misc import hashfile
-from taca.utils.transfer import SymlinkError, SymlinkAgent
-from io import open
-from six.moves import range
+from taca.utils.transfer import SymlinkAgent, SymlinkError
+
+import taca_ngi_pipeline.utils.filesystem
+from taca_ngi_pipeline.deliver import deliver
+from taca_ngi_pipeline.utils import filesystem as fs
 
 SAMPLECFG = {
     "deliver": {
@@ -110,10 +111,8 @@ class TestDeliverer(unittest.TestCase):
         if not os.path.exists(parentdir):
             os.mkdir(parentdir)
         for nf in range(self.nfiles):
-            open(
-                os.path.join(
-                    parentdir, "level{}_folder{}_file{}".format(level, folder, nf)
-                ),
+            builtins.open(
+                os.path.join(parentdir, f"level{level}_folder{folder}_file{nf}"),
                 "w",
             ).close()
         if level == self.nlevels:
@@ -121,7 +120,7 @@ class TestDeliverer(unittest.TestCase):
         level += 1
         for nd in range(self.nfolders):
             self.create_content(
-                os.path.join(parentdir, "level{}_folder{}".format(level, nd)), level, nd
+                os.path.join(parentdir, f"level{level}_folder{nd}"), level, nd
             )
 
     def test_fetch_db_entry(self):
@@ -158,7 +157,7 @@ class TestDeliverer(unittest.TestCase):
         expected = [
             os.path.join(
                 self.deliverer.expand_path(self.deliverer.analysispath),
-                "level0_folder0_file{}".format(n),
+                f"level0_folder0_file{n}",
             )
             for n in range(self.nfiles)
         ]
@@ -185,7 +184,7 @@ class TestDeliverer(unittest.TestCase):
     def test_gather_files3(self):
         """Gather the files two levels down"""
         expected = [
-            "level2_folder{}_file{}".format(m, n)
+            f"level2_folder{m}_file{n}"
             for m in range(self.nfolders)
             for n in range(self.nfiles)
         ]
@@ -198,7 +197,7 @@ class TestDeliverer(unittest.TestCase):
 
     def test_gather_files4(self):
         """Replace the SAMPLE keyword in pattern"""
-        expected = ["level1_folder{}_file0".format(n) for n in range(self.nfolders)]
+        expected = [f"level1_folder{n}_file0" for n in range(self.nfolders)]
         pattern = SAMPLECFG["deliver"]["files_to_deliver"][3]
         self.deliverer.files_to_deliver = [pattern]
         self.deliverer.sampleid = "level1"
@@ -221,29 +220,27 @@ class TestDeliverer(unittest.TestCase):
         pattern = SAMPLECFG["deliver"]["files_to_deliver"][5]
         self.deliverer.files_to_deliver = [pattern]
         # create a checksum file and assert that it was used as a cache
-        checksumfile = "{}.{}".format(
-            self.deliverer.expand_path(pattern[0]), self.deliverer.hash_algorithm
+        checksumfile = (
+            f"{self.deliverer.expand_path(pattern[0])}.{self.deliverer.hash_algorithm}"
         )
         # this checksum should be cached
         exp_checksum = "expectedchecksum"
-        with open(checksumfile, "w") as fh:
+        with builtins.open(checksumfile, "w") as fh:
             fh.write(exp_checksum)
         for _, _, obs_checksum in self.deliverer.gather_files():
             self.assertEqual(
                 obs_checksum,
                 exp_checksum,
-                "checksum '{}' from cache file was not picked up: '{}'".format(
-                    obs_checksum, exp_checksum
-                ),
+                f"checksum '{obs_checksum}' from cache file was not picked up: '{exp_checksum}'",
             )
         os.unlink(checksumfile)
         # assert that the checksum file is created as expected
         for spath, _, exp_checksum in self.deliverer.gather_files():
-            checksumfile = "{}.{}".format(spath, self.deliverer.hash_algorithm)
+            checksumfile = f"{spath}.{self.deliverer.hash_algorithm}"
             self.assertTrue(
                 os.path.exists(checksumfile), "checksum cache file was not created"
             )
-            with open(checksumfile, "r") as fh:
+            with builtins.open(checksumfile, "r") as fh:
                 obs_checksum = next(fh).split()[0]
             self.assertEqual(
                 obs_checksum,
@@ -258,10 +255,10 @@ class TestDeliverer(unittest.TestCase):
             # ensure that a thrown IOError when writing checksum cache file is handled gracefully
             # mock hashfile's call to open builtin
             with mock.patch.object(
-                fs, "open", side_effect=IOError("mocked IOError")
+                fs, "open", side_effect=OSError("mocked IOError")
             ) as iomock:
                 for spath, _, obs_checksum in self.deliverer.gather_files():
-                    checksumfile = "{}.{}".format(spath, self.deliverer.hash_algorithm)
+                    checksumfile = f"{spath}.{self.deliverer.hash_algorithm}"
                     self.assertFalse(
                         os.path.exists(checksumfile),
                         "checksum cache file should not have been created",
@@ -280,7 +277,7 @@ class TestDeliverer(unittest.TestCase):
             tpat.append({"no_digest_cache": True})
             self.deliverer.files_to_deliver = [tpat]
             for spath, _, obs_checksum in self.deliverer.gather_files():
-                checksumfile = "{}.{}".format(spath, self.deliverer.hash_algorithm)
+                checksumfile = f"{spath}.{self.deliverer.hash_algorithm}"
                 self.assertFalse(
                     os.path.exists(checksumfile),
                     "checksum cache file should not have been created",
@@ -324,14 +321,12 @@ class TestDeliverer(unittest.TestCase):
         self.assertTrue(sa.transfer(), "failed when setting up test")
 
         expected = [
-            os.path.join(dest_path, "level3_folder1_file{}".format(n))
+            os.path.join(dest_path, f"level3_folder1_file{n}")
             for n in range(self.nfiles)
         ]
         expected.extend(
             [
-                os.path.join(
-                    dest_path, "level3_folder0", "level3_folder0_file{}".format(n)
-                )
+                os.path.join(dest_path, "level3_folder0", f"level3_folder0_file{n}")
                 for n in range(self.nfiles)
             ]
         )
@@ -346,7 +341,7 @@ class TestDeliverer(unittest.TestCase):
         expected = []
         pattern = SAMPLECFG["deliver"]["files_to_deliver"][7]
         self.deliverer.files_to_deliver = [pattern]
-        open(self.deliverer.expand_path(pattern[0]), "w").close()
+        builtins.open(self.deliverer.expand_path(pattern[0]), "w").close()
         self.assertEqual([obs for obs in self.deliverer.gather_files()], expected)
 
     def test_gather_files9(self):
@@ -507,7 +502,7 @@ class TestDeliverer(unittest.TestCase):
         self.deliverer.acknowledge_delivery()
         ackfile = os.path.join(
             self.deliverer.expand_path(SAMPLECFG["deliver"]["deliverystatuspath"]),
-            "{}_delivered.ack".format(self.sampleid),
+            f"{self.sampleid}_delivered.ack",
         )
         self.assertFalse(
             os.path.exists(ackfile),
@@ -520,7 +515,7 @@ class TestDeliverer(unittest.TestCase):
             self.assertTrue(
                 os.path.exists(ackfile), "delivery acknowledgement not created"
             )
-            with open(ackfile, "r") as fh:
+            with builtins.open(ackfile, "r") as fh:
                 self.assertEqual(
                     t,
                     fh.read().strip(),
@@ -551,7 +546,7 @@ class TestProjectDeliverer(unittest.TestCase):
 
     def test_init(self):
         """A ProjectDeliverer should initiate properly"""
-        self.assertIsInstance(getattr(self, "deliverer"), deliver.ProjectDeliverer)
+        self.assertIsInstance(self.deliverer, deliver.ProjectDeliverer)
 
     @mock.patch(
         "taca_ngi_pipeline.deliver.deliver.db.db.CharonSession",
@@ -580,7 +575,7 @@ class TestProjectDeliverer(unittest.TestCase):
         self.deliverer.acknowledge_delivery()
         ackfile = os.path.join(
             self.deliverer.expand_path(SAMPLECFG["deliver"]["deliverystatuspath"]),
-            "{}_delivered.ack".format(self.projectid),
+            f"{self.projectid}_delivered.ack",
         )
         self.assertTrue(os.path.exists(ackfile), "delivery acknowledgement not created")
 
@@ -650,7 +645,7 @@ class TestProjectDeliverer(unittest.TestCase):
                 "<DATAPATH>/level1_folder1/level2_folder1/version_report.txt"
             )
             version_report_target = os.path.join(
-                report_outbox, "{}_version_report.txt".format(self.deliverer.projectid)
+                report_outbox, f"{self.deliverer.projectid}_version_report.txt"
             )
 
             expected = [aggregate_report_target, version_report_target]
@@ -689,7 +684,7 @@ class TestSampleDeliverer(unittest.TestCase):
 
     def test_init(self):
         """A SampleDeliverer should initiate properly"""
-        self.assertIsInstance(getattr(self, "deliverer"), deliver.SampleDeliverer)
+        self.assertIsInstance(self.deliverer, deliver.SampleDeliverer)
 
     @mock.patch(
         "taca_ngi_pipeline.deliver.deliver.db.db.CharonSession",
@@ -751,24 +746,24 @@ class TestSampleDeliverer(unittest.TestCase):
         basedir = os.path.dirname(digestfile)
         create_folder(basedir)
         expected = []
-        with open(digestfile, "w") as dh, open(filelist, "w") as fh:
+        with builtins.open(digestfile, "w") as dh, builtins.open(filelist, "w") as fh:
             curdir = basedir
             for d in range(4):
                 if d > 0:
-                    curdir = os.path.join(curdir, "folder{}".format(d))
+                    curdir = os.path.join(curdir, f"folder{d}")
                     create_folder(curdir)
                 for n in range(5):
-                    fpath = os.path.join(curdir, "file{}".format(n))
-                    open(fpath, "w").close()
+                    fpath = os.path.join(curdir, f"file{n}")
+                    builtins.open(fpath, "w").close()
                     rpath = os.path.relpath(fpath, basedir)
                     digest = hashfile(fpath, hasher=self.deliverer.hash_algorithm)
                     if n < 3:
                         expected.append(rpath)
-                        fh.write("{}\n".format(rpath))
-                        dh.write("{}  {}\n".format(digest, rpath))
+                        fh.write(f"{rpath}\n")
+                        dh.write(f"{digest}  {rpath}\n")
             rpath = os.path.basename(digestfile)
             expected.append(rpath)
-            fh.write("{}\n".format(rpath))
+            fh.write(f"{rpath}\n")
         # transfer the listed content
         destination = self.deliverer.expand_path(self.deliverer.deliverypath)
         create_folder(os.path.dirname(destination))
@@ -785,7 +780,7 @@ class TestSampleDeliverer(unittest.TestCase):
         """A sample delivery acknowledgement should be written to disk"""
         ackfile = os.path.join(
             self.deliverer.expand_path(SAMPLECFG["deliver"]["deliverystatuspath"]),
-            "{}_delivered.ack".format(self.sampleid),
+            f"{self.sampleid}_delivered.ack",
         )
         self.deliverer.acknowledge_delivery()
         self.assertTrue(os.path.exists(ackfile), "delivery acknowledgement not created")
